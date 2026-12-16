@@ -67,7 +67,7 @@ dsh 系统提示词装配**故意不跑**：Pi 原生拥有自己的系统提示
 - 命令写入 `JSON.stringify(command) + '\n'`；`request()` 在命令无 `id` 时分配自增 id，响应按 `id` 关联到 pending map，`success: false` 时 reject（`client.ts:176-184、240-249`）。
 - 非响应行一律进事件缓冲并唤醒 `events()` 生成器（`client.ts:251-254`）。`events()` 是无限生成器——缓冲空就挂起等唤醒，只有 `disposed` 才返回（`client.ts:191-201`）。**这就是 step 必须靠 settle 信号 break 的原因**（见第 5 节）。
 - stderr 只排空不记录，防止话多的子进程堵满管道（`client.ts:95-99、258-260`）。
-- 子进程退出：置 `disposed`，所有 pending 以 `'pi RPC process exited unexpectedly'` reject，唤醒事件流（`client.ts:110-116`）。`dispose()` 幂等，先置标志再 `terminate()` 进程树（`client.ts:204-212`）。
+- 子进程退出：置 `disposed`，所有 pending 以 `'pi RPC process exited unexpectedly'` reject，唤醒事件流（`client.ts:116-127`）。`dispose()` 幂等，先置标志再 `terminate()` 进程树（`client.ts:204-212`）。
 
 ### 4.3 无状态 step 模型
 
@@ -190,7 +190,7 @@ prompt 由 `serializeHistory`（`src/driver-core/prompt.ts:246`）生成：`<use
 ## 9. 错误处理与已知边界
 
 - **协议 pi 认不得 / pi 报出的失败回合（GitHub issue #2）**：pi 的 `models.json` 拒收一个它没有实现的 `api` 时，驱动在建目录、起子进程**之前**就让这一步失败，`PI_UNSUPPORTED_API`，文案带 provider / model / 那个值（`agent.ts:600-643`）；pi 自己报出的失败回合（`stopReason: 'error'`）则在循环结束、判决仍站着时抛 `PI_TURN_ERROR`，错误消息就是 pi 的 `errorMessage`（缺失时一句兜底）（`agent.ts:1075-1083`，见 §5）。两条都**不**退化成「pi 用它自己的默认模型照常回答」。
-- **子进程意外退出**：所有 pending 命令 reject `'pi RPC process exited unexpectedly'`，事件流唤醒后结束（`client.ts:110-116`）；step 侧表现为 `PI_NO_RESULT`、`PI_TURN_ERROR` 或命令错误。
+- **子进程意外退出**：所有 pending 命令 reject `'pi RPC process exited unexpectedly'`，事件流唤醒后结束（`client.ts:116-127`）；step 侧表现为 `PI_NO_RESULT`、`PI_TURN_ERROR` 或命令错误。子进程死前往 stderr 写过东西时，其尾部（最多 4 KiB，独立 decoder 解码、不与 stdout 共用状态）拼在冒号后——扩展崩溃、坏 flag、模型缺失这类死因只有 stderr 知道，不该退化成一句裸报错（`consumeStderr`，`client.ts:268-271`）。
 - **取消**：phase signal 触发时向子进程发 `abort` 命令——fire-and-forget，rejection 被吞掉（子进程可能已在拆除，`PiRpcClient.dispose()` 会 reject 在途的 `abort`；不吞会以 "pi RPC client is disposed" 未处理拒绝打崩进程）（`agent.ts:702-716`）。
 - **配置校验失败大声报错**：`Config` schema（`loop.ts:61-68`）在组合边界验证；`sandboxMode` 非法值直接组合失败。
 - **cwd 缺失**：会话无 cwd 元数据时 step 抛错，要求带 cwd 启动会话（`agent.ts:666-668`）。
@@ -204,9 +204,9 @@ prompt 由 `serializeHistory`（`src/driver-core/prompt.ts:246`）生成：`<use
 
 ## 10. 测试覆盖要点
 
-`tests/engine-pi/` 下 9 个 spec、190 个用例，本次运行全部通过（`pnpm vitest run tests/engine-pi`）：
+`tests/engine-pi/` 下 9 个 spec、194 个用例，本次运行全部通过（`pnpm vitest run tests/engine-pi`）：
 
-- `rpc/client.spec.ts`（24）：响应 id 关联、严格 LF 分帧（含 `\r` 容忍、多字节跨 chunk）、生命周期/dispose 幂等、send/缓冲、默认 spawn 与 `fromChildProcess`；
+- `rpc/client.spec.ts`（28）：响应 id 关联、严格 LF 分帧（含 `\r` 容忍、多字节跨 chunk）、生命周期/dispose 幂等、**退出错误携带 stderr 尾部（裸消息、4 KiB 截断、多字节跨 chunk 重组）**、send/缓冲、默认 spawn 与 `fromChildProcess`；
 - `rpc/mapping.spec.ts`（13）：`mapUsage` 缺省/零值规则、`mapToolResult` 错误标记与 `(no content)` 兜底、`resultText` 各 payload 形态、`mapToolCall` 序列化；
 - `permission.spec.ts`（5）：`resolveSessionPermission` 四种折叠路径 + `toolsForSandbox`；
 - `skills.spec.ts`（20）：`piAgentDir` 环境覆盖、上下文文件/技能目录列举（含 junction、两种布局）、`get` 的 locator 双分支；

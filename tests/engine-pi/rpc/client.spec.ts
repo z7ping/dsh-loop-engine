@@ -208,6 +208,61 @@ describe('PiRpcClient lifecycle', () => {
     await expect(promise).rejects.toThrow('pi RPC process exited unexpectedly')
   })
 
+  it('keeps the bare exit message when the child wrote nothing to stderr', async () => {
+    const proc = makeProcess()
+    const client = new PiRpcClient(proc)
+    const promise = client.prompt('hi')
+    proc.emitExit()
+    await expect(promise).rejects.toThrow(/^pi RPC process exited unexpectedly$/)
+  })
+
+  it('names the child’s stderr tail when the process dies on its own', async () => {
+    // A child that crashes (extension load failure, bad flag, missing model)
+    // writes its reason to stderr and exits with no RPC traffic at all — that
+    // tail is the only place the reason survives, so it rides into the exit
+    // error instead of surfacing as the bare "exited unexpectedly".
+    const proc = makeProcess()
+    const client = new PiRpcClient(proc)
+    const promise = client.prompt('hi')
+    proc.stderr.push('Error: Cannot find module \'./ext\'\n')
+    await queue() // let the stderr chunk reach the tail before the exit
+    proc.emitExit()
+    await expect(promise).rejects.toThrow(
+      /^pi RPC process exited unexpectedly: Error: Cannot find module '\.\/ext'$/,
+    )
+  })
+
+  it('keeps only the last 4 KiB of a talky child’s stderr in the exit error', async () => {
+    const proc = makeProcess()
+    const client = new PiRpcClient(proc)
+    const promise = client.prompt('hi')
+    proc.stderr.push('x'.repeat(6000))
+    await queue()
+    proc.emitExit()
+    const error = await promise.then(
+      () => { throw new Error('the pending request should have rejected') },
+      (e: unknown) => e as Error,
+    )
+    // Unbounded stderr must not become an unbounded error message: the tail is
+    // capped at 4 KiB (all of it the same filler here, so any suffix proves it).
+    expect(error.message).toMatch(/^pi RPC process exited unexpectedly: x{1000,4096}$/)
+  })
+
+  it('reassembles a multi-byte stderr character split across chunks', async () => {
+    // The stderr decoder is dedicated: a character cut across two chunks still
+    // decodes, without borrowing (and corrupting) the stdout decoder's state.
+    const proc = makeProcess()
+    const client = new PiRpcClient(proc)
+    const promise = client.prompt('hi')
+    const bytes = Buffer.from('崩溃原因：扩展加载失败', 'utf8')
+    proc.stderr.push(bytes.subarray(0, 10)) // cuts inside the 4th character
+    await queue()
+    proc.stderr.push(bytes.subarray(10))
+    await queue()
+    proc.emitExit()
+    await expect(promise).rejects.toThrow('崩溃原因：扩展加载失败')
+  })
+
   it('rejects requests after disposal and is idempotent', async () => {
     const proc = makeProcess()
     const client = new PiRpcClient(proc)

@@ -92,9 +92,15 @@ export class PiRpcClient {
   private disposed = false
   private readonly decoder = new StringDecoder('utf8')
   private buffer = ''
+  /** Tail of the child's stderr, kept so an unexpected exit can name its cause. */
+  private stderrTail = ''
+  /** Dedicated decoder: sharing the stdout one would corrupt its split multi-byte state. */
+  private readonly stderrDecoder = new StringDecoder('utf8')
   private readonly onStderr = (chunk: Buffer): void => {
-    // Stderr is informational; the driver records diagnostics through other
-    // seams. Drain it so a verbose child never blocks on a full pipe.
+    // Keep the pipe drained AND retain a bounded tail: when the child dies on
+    // its own (extension crash, bad flag, missing model) that tail is the only
+    // surviving diagnosis — without it the driver surfaces a bare
+    // "pi RPC process exited unexpectedly".
     void this.consumeStderr(chunk)
   }
 
@@ -109,7 +115,12 @@ export class PiRpcClient {
     this.process.stderr.on('data', this.onStderr)
     this.process.onExit(() => {
       this.disposed = true
-      const err = new Error('pi RPC process exited unexpectedly')
+      const detail = this.stderrTail.trim()
+      const err = new Error(
+        detail === ''
+          ? 'pi RPC process exited unexpectedly'
+          : `pi RPC process exited unexpectedly: ${detail}`,
+      )
       for (const { reject } of this.pending.values()) reject(err)
       this.pending.clear()
       this.eventWake?.()
@@ -254,8 +265,8 @@ export class PiRpcClient {
     this.eventWake?.()
   }
 
-  /** Drain decoded stderr bytes (no-op consumer keeps the pipe flowing). */
-  private consumeStderr(_chunk: Buffer): void {
-    // Intentionally empty; bound the pipe so a very talky child never blocks.
+  /** Drain decoded stderr bytes and retain the last 4 KiB for the exit error. */
+  private consumeStderr(chunk: Buffer): void {
+    this.stderrTail = (this.stderrTail + this.stderrDecoder.write(chunk)).slice(-4096)
   }
 }
