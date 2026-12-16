@@ -36,7 +36,7 @@ export class SessionLifetime {
   /** The live session these resources belong to. */
   readonly session: Session
   /** The write handle this lifetime owns, or `undefined` when no persistence backend is mounted. */
-  private readonly handle: SessionHandle | undefined
+  private readonly handle: Pick<SessionHandle, 'close'> | undefined
   /** The store's detacher; `undefined` until the entry is bound by the transaction that entered the session. */
   private detach: (() => void) | undefined
   /** Whether the session has already been announced (see {@link announced}). */
@@ -46,7 +46,7 @@ export class SessionLifetime {
    * @param session - the live session whose entry and write handle these are.
    * @param handle - the write handle the transaction acquired, if a backend is mounted.
    */
-  constructor(session: Session, handle: SessionHandle | undefined) {
+  constructor(session: Session, handle: Pick<SessionHandle, 'close'> | undefined) {
     this.session = session
     this.handle = handle
   }

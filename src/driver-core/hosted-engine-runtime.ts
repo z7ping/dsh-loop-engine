@@ -46,13 +46,28 @@ import type {
   ResumeAgentOptions,
   SessionStartSource,
 } from '@deepseek-ai/dsh-agent'
-import { interruptedTurnClosers, SessionId, SessionLogOffset, SessionPreparation } from '@deepseek-ai/dsh-session'
+import { interruptedTurnClosers, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { SessionPreparation, usesSessionData } from '../session-store-compat.ts'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { SessionHandle, SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import type { Scope } from '@deepseek-ai/dsh-scope'
 import { LEGACY_HARNESS } from '../compat.ts'
 import { FactoryOwnership, raceAbort, raceAbortCall } from './ownership.ts'
 import { SessionLifetime } from './session-lifetime.ts'
+
+// The 0.3 store owns persistence and replay. Keep this boundary local
+// because the 0.2 development peers lack the sessionData service.
+interface OwnedData {
+  flush(): Promise<void>
+  close(): Promise<void>
+}
+interface DataContext {
+  sessionData: {
+    create(id: SessionId, meta: CreateAgentOptions['meta'], options: CreateAgentOptions): Promise<OwnedData>
+    open(id: SessionId, options: { mode: 'write', signal: AbortSignal }): Promise<OwnedData>
+  }
+  sessions: { prepare(data: OwnedData, options: { mode: 'create' | 'restore' }): Session }
+}
 
 /**
  * What the transaction machinery needs of a driver beyond the harness `Agent`
@@ -381,6 +396,7 @@ export abstract class HostedEngineRuntime<TConfig, TAgent extends HostedAgent> i
     lifetime: SessionLifetime,
     parentAgent?: Agent,
     stored?: StoredSession,
+    data?: OwnedData,
   ): Promise<HostedAgentHandle> {
     let prepared: PreparedAgent<TAgent>
     try {
@@ -388,6 +404,7 @@ export abstract class HostedEngineRuntime<TConfig, TAgent extends HostedAgent> i
     } catch (error: unknown) {
       // A rejected prepare never took the handle: close it so write ownership
       // is released instead of leaking with the process.
+      await data?.close().catch(() => {})
       await stored?.handle.close().catch(() => {})
       throw error
     }
@@ -405,7 +422,8 @@ export abstract class HostedEngineRuntime<TConfig, TAgent extends HostedAgent> i
       //  - from announcement on, the backend routes live session events into the
       //    active write handle by session id, so flushing again after setup would
       //    re-send what it already stored.
-      await this.appendUnstoredSuffix(stored, session)
+      if (data) await data.flush()
+      else await this.appendUnstoredSuffix(stored, session)
       if (!lifetime.entered) lifetime.bind(prepared.agent.ctx.sessions.enter(session))
       if (!lifetime.announced) {
         prepared.agent.ctx.sessions.announce(session)
@@ -422,6 +440,43 @@ export abstract class HostedEngineRuntime<TConfig, TAgent extends HostedAgent> i
     }
   }
 
+  private withSessionData(owner: Context, options: CreateAgentOptions | ResumeAgentOptions): Promise<HostedAgentHandle> {
+    const ctx = this.runtime.ctx as unknown as DataContext
+    const restoring = 'resumeSessionId' in options
+    const id = restoring ? options.resumeSessionId : options.sessionId
+    const job = (async () => {
+      const controller = new AbortController()
+      const release = owner.effect(() => () => controller.abort(), this.label + '.data-load')
+      const signal = AbortSignal.any([controller.signal, this.ownership.signal, ...options.signal ? [options.signal] : []])
+      let data: OwnedData | undefined
+      let preparation: SessionPreparation | undefined
+      try {
+        try {
+          data = await raceAbortCall(
+            () => restoring
+              ? ctx.sessionData.open(id, { mode: 'write', signal })
+              : ctx.sessionData.create(id, options.meta && { ...options.meta }, options),
+            signal, id, late => { void late.close().catch(() => {}) },
+          )
+          preparation = SessionPreparation.create(ctx.sessions.prepare(data, { mode: restoring ? 'restore' : 'create' }))
+          if (restoring) await data.flush()
+        } finally {
+          await release()
+        }
+        const lifetime = new SessionLifetime(preparation.session, data)
+        const owned = data
+        data = undefined // setupAndPublish owns cleanup from this point on
+        return await this.setupAndPublish(owner, id, preparation.session, options.agentOptions ?? {},
+          options.setup, options.signal, restoring ? 'resume' : 'startup', lifetime, legacyParentAgent(options), undefined, owned)
+      } finally {
+        preparation?.[Symbol.dispose]()
+        await data?.close().catch(() => {})
+      }
+    })()
+    this.ownership.trackWrapper(job)
+    return job
+  }
+
   /**
    * Create an agent and session under one caller-supplied identity, owned by
    * the accessing fiber. When a persistence backend is mounted, the session's
@@ -431,6 +486,7 @@ export abstract class HostedEngineRuntime<TConfig, TAgent extends HostedAgent> i
    * @returns the published handle.
    */
   async createAgent(ownerCtx: Context, options: CreateAgentOptions): Promise<HostedAgentHandle> {
+    if (usesSessionData) return this.withSessionData(ownerCtx, options)
     const preparation = SessionPreparation.create(this.runtime.ctx.sessions.prepare(options.sessionId, {
       ...options.seed === undefined ? {} : { seed: options.seed },
       ...options.meta === undefined ? {} : { meta: options.meta },
@@ -517,6 +573,7 @@ export abstract class HostedEngineRuntime<TConfig, TAgent extends HostedAgent> i
    * @returns the published handle.
    */
   async resume(ownerCtx: Context, options: ResumeAgentOptions): Promise<HostedAgentHandle> {
+    if (usesSessionData) return this.withSessionData(ownerCtx, options)
     const persistence = this.runtime.ctx.get('sessionPersistence')
     if (persistence === undefined) {
       throw new Error('cannot resume: session persistence is not configured (load a dsh-session-persistence backend)')

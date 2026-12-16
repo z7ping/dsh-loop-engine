@@ -27,7 +27,7 @@ import { ToolCallId, LlmError, createAssistantMessage, createUserMessage, errorC
 import type { Scope } from '@deepseek-ai/dsh-scope'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import type { Session, SessionId, TurnEndReason, UserMessage } from '@deepseek-ai/dsh-session'
-import { canonicalHeader } from '@deepseek-ai/dsh-session'
+import { canonicalHeader } from '../session-store-compat.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { HOSTED_DEFAULT_MODEL, HOSTED_ROUTE_LABEL } from '../agent-preset-ids.ts'
 import type { ResolvedConfig } from './types.ts'
