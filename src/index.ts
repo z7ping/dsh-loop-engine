@@ -115,6 +115,13 @@ export interface Config extends ClaudeCodeConfig {
   piProvider?: string
   /** Thinking/reasoning level for the Pi RPC child, appended to its `--model`. */
   piThinking?: string
+  /**
+   * Pi CLI entrypoint (a `cli.js` path) for the Pi RPC child. Omitted uses the
+   * package's pinned `@earendil-works/pi-coding-agent`; point it at a newer
+   * system pi (e.g. 1.10.0) so the child matches the user's installed `~/.pi`
+   * extension set (the pinned older pi crashes loading newer extensions).
+   */
+  piBin?: string
   /** Kimi CLI executable; `'kimi'` resolves through PATH when not pinned to an absolute path. */
   kimiBin?: string
   /**
@@ -242,6 +249,10 @@ export const Config: z<ConfigInput, Config> = z.object({
   approvalPolicy: z.union(CODEX_APPROVAL_POLICIES.map(policy => z.const(policy))),
   piProvider: z.string(),
   piThinking: z.string(),
+  // Explicit Pi CLI entrypoint (a `cli.js` path). Empty/omitted uses the
+  // package's pinned `@earendil-works/pi-coding-agent`; point it at a newer
+  // system pi (e.g. 1.10.0) to match the user's installed `~/.pi` extensions.
+  piBin: z.string(),
   kimiBin: z.string(),
   childIdleMs: z.number(),
   // A capacity of zero or a fraction is a misconfiguration that would silently
@@ -438,6 +449,7 @@ function piConfig(config: Config): PiConfig {
     ...config.piThinking === undefined ? {} : { thinkingLevel: config.piThinking },
     ...config.env === undefined ? {} : { env: config.env },
     ...config.sandboxMode === undefined ? {} : { sandboxMode: config.sandboxMode },
+    ...config.piBin === undefined ? {} : { bin: config.piBin },
   }
 }
 

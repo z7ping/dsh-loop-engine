@@ -1544,6 +1544,7 @@ describe('apply router mount', () => {
       approvalPolicy: 'on-failure',
       piProvider: 'anthropic',
       piThinking: 'high',
+      piBin: '/fake/pi/cli.js',
       kimiBin: '/fake/kimi',
       childIdleMs: 15000,
     })
@@ -1555,7 +1556,7 @@ describe('apply router mount', () => {
     expect(ctx.get('agentLoopCodex')!.config)
       .toMatchObject({ sandboxMode: 'workspace-write', approvalPolicy: 'on-failure', env, model: 'deployment-model', childIdleMs: 15000 })
     expect(ctx.get('agentLoopPi')!.config)
-      .toMatchObject({ provider: 'anthropic', model: 'deployment-model', thinkingLevel: 'high', sandboxMode: 'workspace-write', env })
+      .toMatchObject({ provider: 'anthropic', model: 'deployment-model', thinkingLevel: 'high', sandboxMode: 'workspace-write', env, bin: '/fake/pi/cli.js' })
     expect(ctx.get('agentLoopKimi')!.config)
       .toMatchObject({ env, model: 'deployment-model', bin: '/fake/kimi', childIdleMs: 15000 })
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('skip claude-code command'))
@@ -1599,6 +1600,8 @@ describe('apply router mount', () => {
     const pi = ctx.get('agentLoopPi')!.config
     expect(pi.provider).toBeUndefined()
     expect(pi.thinkingLevel).toBeUndefined()
+    // No pinned Pi CLI entrypoint: the engine resolves the package's own pin.
+    expect(pi.bin).toBeUndefined()
     expect(ctx.get('agentLoopKimi')!.config.model).toBeUndefined()
     // The kimi CLI falls back to a PATH lookup instead of a pinned path.
     expect(ctx.get('agentLoopKimi')!.config.bin).not.toBe('/fake/kimi')

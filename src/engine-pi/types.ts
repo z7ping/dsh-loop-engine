@@ -25,4 +25,6 @@ export interface ResolvedConfig {
   readonly thinkingLevel: string | undefined
   /** Explicit environment entries layered over the credential-scrubbed parent environment. */
   readonly env: Record<string, string>
+  /** Explicit Pi CLI entrypoint (a `cli.js` path); `undefined` uses the package's pinned `bin`. */
+  readonly bin: string | undefined
 }

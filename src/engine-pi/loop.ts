@@ -51,6 +51,14 @@ export interface Config {
   thinkingLevel?: string
   /** Explicit environment entries passed to the `pi` child. */
   env?: Record<string, string>
+  /**
+   * Explicit Pi CLI entrypoint (a `cli.js` path). When set, the engine spawns
+   * THIS pi instead of the package's pinned `@earendil-works/pi-coding-agent`,
+   * so a deployment can run a newer pi CLI whose extensions match the user's
+   * installed `~/.pi` extension set (the pinned one crashes loading them).
+   * Empty/omitted falls back to the pinned package bin.
+   */
+  bin?: string
 }
 
 /** Schema of the Pi loop plugin configuration. */
@@ -60,6 +68,7 @@ export const Config: z<Config> = z.object({
   model: z.string(),
   thinkingLevel: z.string(),
   env: z.dict(z.string()).default({}),
+  bin: z.string(),
 })
 
 /** Resolve the driver configuration at the plugin config boundary. */
@@ -70,6 +79,7 @@ function resolveConfig(config: Config): ResolvedConfig {
     model: config.model,
     thinkingLevel: config.thinkingLevel,
     env: config.env ?? {},
+    bin: config.bin === '' ? undefined : config.bin,
   }
 }
 
@@ -157,7 +167,9 @@ export class PiLoop extends HostedEngineRuntime<ResolvedConfig, PiAgent> {
     if (subprocess === undefined) {
       throw new Error('loop-engine: the pi engine needs the dsh subprocess service on this context')
     }
-    this.bin = piCliEntrypoint()
+    // An explicit `bin` wins (a deployment-pinned newer pi CLI); otherwise the
+    // package's pinned entrypoint.
+    this.bin = config.bin !== undefined && config.bin !== '' ? config.bin : piCliEntrypoint()
     this.spawn = (spec) => fromSubprocess(subprocess.spawn(piSubprocessSpec(spec, PI_DISPOSE_GRACE_MS)))
   }
 

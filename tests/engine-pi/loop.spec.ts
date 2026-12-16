@@ -52,6 +52,33 @@ describe('PiLoop spawn plumbing', () => {
     }
   })
 
+  it('spawns the deployment-pinned Pi CLI entrypoint when one is configured', async () => {
+    // A newer system pi (whose extension set matches the user's installed
+    // `~/.pi`) wins over the package's pin, exactly as `kimiBin` does for kimi.
+    const spawn = vi.fn(() => fakeHandle())
+    const ctx = await loopCtx(spawn)
+    try {
+      const loop = new PiLoop(ctx, { bin: '/opt/pi-1.10.0/cli.js' })
+      expect(loop.bin).toBe('/opt/pi-1.10.0/cli.js')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('falls back to the pinned package entrypoint for an empty bin', async () => {
+    // An empty string is what an unset knob can look like after composition
+    // interpolation; it must resolve to the package pin, not to a bogus path.
+    const spawn = vi.fn(() => fakeHandle())
+    const ctx = await loopCtx(spawn)
+    try {
+      const loop = new PiLoop(ctx, { bin: '' })
+      expect(loop.bin).toContain('@earendil-works')
+      expect(loop.bin).toMatch(/pi-coding-agent[\\/].*[\\/]cli\.js$/)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('projects a spawn request onto the subprocess seam and returns the transport', async () => {
     const handle = fakeHandle()
     const spawn = vi.fn(() => handle)

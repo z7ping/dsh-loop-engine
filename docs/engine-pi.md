@@ -163,6 +163,7 @@ prompt 由 `serializeHistory`（`src/driver-core/prompt.ts:246`）生成：`<use
 | `piProvider` | `provider` | `--provider <值>`（未钉时，`agent.ts`），仅当**没有**会话选择时下发；若会话选了真实 dsh 模型且端点被交接，则额外下发该交接的 provider（见下） |
 | `model`（与 claude/codex 共用） | `model` | **回落**的 `--model`（会话选择优先），见下 |
 | `piThinking` | `thinkingLevel` | 拼进 `--model`，见下 |
+| `piBin` | `bin` | Pi CLI 入口（`cli.js` 路径）；钉死时替代包内 pin 的 `@earendil-works/pi-coding-agent`——部署可指向更新的系统 pi，使其扩展集与用户已装的 `~/.pi` 匹配（pin 住的旧 pi 加载新扩展会崩）；空串/未钉回落 pin（`loop.ts:170-172`） |
 | `env`（共用） | `env` | 显式叠加到子进程环境（`loop.ts:72、101`）；端点交接时再叠一个 `PI_CODING_AGENT_DIR` |
 | `sandboxMode`（与 codex 共用同一键） | `sandboxMode` | 钉死姿态，见第 6 节 |
 
@@ -204,13 +205,13 @@ prompt 由 `serializeHistory`（`src/driver-core/prompt.ts:246`）生成：`<use
 
 ## 10. 测试覆盖要点
 
-`tests/engine-pi/` 下 9 个 spec、190 个用例，本次运行全部通过（`pnpm vitest run tests/engine-pi`）：
+`tests/engine-pi/` 下 9 个 spec、192 个用例，本次运行全部通过（`pnpm vitest run tests/engine-pi`）：
 
 - `rpc/client.spec.ts`（24）：响应 id 关联、严格 LF 分帧（含 `\r` 容忍、多字节跨 chunk）、生命周期/dispose 幂等、send/缓冲、默认 spawn 与 `fromChildProcess`；
 - `rpc/mapping.spec.ts`（13）：`mapUsage` 缺省/零值规则、`mapToolResult` 错误标记与 `(no content)` 兜底、`resultText` 各 payload 形态、`mapToolCall` 序列化；
 - `permission.spec.ts`（5）：`resolveSessionPermission` 四种折叠路径 + `toolsForSandbox`；
 - `skills.spec.ts`（20）：`piAgentDir` 环境覆盖、上下文文件/技能目录列举（含 junction、两种布局）、`get` 的 locator 双分支；
-- `loop.spec.ts`（6）：spawn 投影（`process.execPath` 前缀、stdio、graceMs），以及**构造时 ctx 上没有 `subprocess` 服务就大声失败**（`/needs the dsh subprocess service/`）；
+- `loop.spec.ts`（8）：spawn 投影（`process.execPath` 前缀、stdio、graceMs）、**CLI 入口解析（包内 pin / 部署钉死的 `bin` / 空串回落 pin）**，以及**构造时 ctx 上没有 `subprocess` 服务就大声失败**（`/needs the dsh subprocess service/`）；
 - `agent.spec.ts`（65）：工厂注册、turn 事件映射、**一段一步的 step 轮转与段内顺序（`stepStructure` 辅助函数断言 `type@step` 序列；含无流式 assistant 消息时合成 owner 的路径）**、**同一次执行被重复报告（第二条 `tool_execution_end` 与 `turn_end.toolResults`）时只落一条 `tool/result`**、**图片步的原生字节（真临时文件 → 断言 RPC prompt 带 `images` 的 base64；无图片的步带 `{}`；占位文本照旧）**、**协议判定与 pi 自身的失败回合**（别名翻译进 `models.json`；pi 认不得的协议让这一步失败、不起子进程，错误里带 provider/model/那个值；errored turn 在重试成功后不留痕、在 settle 后浮出为 `PI_TURN_ERROR`，无 `errorMessage` 时给兜底文案）、取消与 pre-step 拦截、会话权限折叠、部署钉死、防御性守卫、技能注入、边缘映射；
 - `controls.spec.ts`（22）：steer/inject、maintenance、turn 中取消、commit veto、空 step 完成、turn 中输入链接、配置校验；
 - `index.spec.ts`（26）：经 `tests/helpers/agent-harness.ts:49` 的 `loopPluginFor` 挂载引擎（helper 做路由器在生产里做的事：构造引擎、交出 AgentFactory 槽位、发布三个 systemPrompt 变量）后的 HMR 安全拆除、createAgent 选项、resume；
